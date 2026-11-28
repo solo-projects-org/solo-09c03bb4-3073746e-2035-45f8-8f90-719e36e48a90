@@ -73,4 +73,50 @@ req PUT /orders/batch '{
 }'
 req GET /wheelsets/WS-777/history
 
+say "8. 重建一份跨月台账，供轮缘磨耗配对核算（读数覆盖全部装卸时刻）"
+for pair in "2026-01-03T08:00:00Z|1000" "2026-01-07T08:00:00Z|1400" \
+            "2026-01-09T08:00:00Z|1700" "2026-02-01T08:00:00Z|2000"; do
+  ts="${pair%%|*}"; km="${pair##*|}"
+  req PUT /readings "{\"locomotive\":\"DF4-1001\",\"read_at\":\"$ts\",\"km\":$km}"
+done
+req PUT /orders/batch '{
+  "orders": [
+    {"order_no":"MO-3001","locomotive":"DF4-1001","wheel_pos":"L1","wheelset_id":"WS-777",
+     "loaded_at":"2026-01-03T08:00:00Z","unloaded_at":"2026-01-07T08:00:00Z"},
+    {"order_no":"MO-3002","locomotive":"DF4-1001","wheel_pos":"L1","wheelset_id":"WS-777",
+     "loaded_at":"2026-01-07T08:00:00Z","unloaded_at":"2026-01-09T08:00:00Z"},
+    {"order_no":"MO-3003","locomotive":"DF4-1001","wheel_pos":"L1","wheelset_id":"WS-777",
+     "loaded_at":"2026-01-09T08:00:00Z","unloaded_at":"2026-02-01T08:00:00Z"}
+  ]
+}'
+
+say "9. 补录两笔检修记录（轮缘厚度，镟修前测；同键再发即更正）"
+req PUT /maintenance-records '{
+  "wheelset_id":"WS-777","unloaded_at":"2026-01-03T08:00:00Z",
+  "order_no":"MO-3001","flange_mm":32.0,"reprofiled":false}'
+req PUT /maintenance-records '{
+  "wheelset_id":"WS-777","unloaded_at":"2026-02-01T08:00:00Z",
+  "order_no":"MO-3003","flange_mm":30.5,"reprofiled":true}'
+req GET /wheelsets/WS-777/maintenance-records
+
+say "10. 查 2026-02 UTC 月磨耗样本（跨月配对，以后测归月；600 km 损失 1.5 mm）"
+req GET "/wheelsets/WS-777/wear?month=2026-02"
+
+say "11. 补测 2026-01-09 落入两次测量之间，原配对被拆开（失配测量保留在顺序里）"
+req PUT /maintenance-records '{
+  "wheelset_id":"WS-777","unloaded_at":"2026-01-09T08:00:00Z",
+  "order_no":"MO-3002","flange_mm":31.2,"reprofiled":false}'
+req GET "/wheelsets/WS-777/wear?month=2026-01"
+req GET "/wheelsets/WS-777/wear?month=2026-02"
+
+say "12. 镟修阻断：补一笔 2026-01-07 的缺测记录（厚度空）但卸车后镟修，
+     它落在 (JAN3, JAN9) 两次测量之间，1 月配对磨耗速度留空"
+req PUT /maintenance-records '{
+  "wheelset_id":"WS-777","unloaded_at":"2026-01-07T08:00:00Z",
+  "order_no":"MO-3001","flange_mm":null,"reprofiled":true}'
+req GET "/wheelsets/WS-777/wear?month=2026-01"
+
+say "13. 月份参数非法 -> 422"
+req GET "/wheelsets/WS-777/wear?month=2026-13"
+
 say "完成。"

@@ -126,8 +126,98 @@ class ReplaceResult(StrictModel):
     violations: list[str]
 
 
+# ---------- 检修记录（轮缘厚度 / 镟修） ----------
+
+class MaintenanceIn(StrictModel):
+    wheelset_id: str = Field(min_length=1, max_length=64)
+    unloaded_at: datetime
+    order_no: str = Field(min_length=1, max_length=64)
+    # 轮缘厚度（毫米，镟修前测）；可空表示缺测
+    flange_mm: float | None = Field(default=None, ge=0)
+    # 卸车后是否镟修
+    reprofiled: bool
+
+    @field_validator("wheelset_id", "order_no")
+    @classmethod
+    def _strip_text(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("字段不能为空")
+        return v
+
+    @field_validator("unloaded_at")
+    @classmethod
+    def _tz_required(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("unloaded_at 必须带时区偏移（UTC 请用 Z 或 +00:00）")
+        return v
+
+
+class MaintenanceOut(StrictModel):
+    wheelset_id: str
+    unloaded_at: str
+    order_no: str
+    flange_mm: float | None
+    reprofiled: bool
+    updated_at: str
+
+
+class MeasurementBrief(StrictModel):
+    """配对里的一端测量（对应一笔厚度非空的检修记录）。"""
+
+    unloaded_at: str
+    order_no: str
+    flange_mm: float
+    reprofiled: bool
+
+
+class MileageSegment(StrictModel):
+    """两次卸车之间纳入核算的一段装车里程。"""
+
+    order_no: str
+    locomotive: str
+    wheel_pos: str
+    loaded_at: str
+    unloaded_at: str
+    loaded_km: float | None
+    unloaded_km: float | None
+    km: float | None
+    issues: list[str]
+
+
+class SampleReason(StrictModel):
+    reason: str
+    detail: str
+
+
+class WearSample(StrictModel):
+    """一组相邻测量配对（或落单的失配测量）。"""
+
+    seq: int
+    kind: str  # pair | unpaired
+    month: str  # 归属 UTC 月 YYYY-MM（配对以后测归月）
+    first_measurement: MeasurementBrief
+    second_measurement: MeasurementBrief | None = None
+    mileage_orders: list[MileageSegment]
+    total_km: float | None
+    thickness_loss_mm: float | None
+    wear_per_10k_km: float | None
+    reasons: list[SampleReason]
+
+
+class WearReport(StrictModel):
+    wheelset_id: str
+    month: str
+    ledger_version: int
+    sample_count: int
+    paired_count: int
+    unpaired_count: int
+    samples: list[WearSample]
+
+
 class Health(StrictModel):
     status: str
     ledger_version: int
     reading_count: int
     order_count: int
+    maintenance_count: int

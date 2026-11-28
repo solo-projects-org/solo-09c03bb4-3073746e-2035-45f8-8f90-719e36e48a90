@@ -38,6 +38,22 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS idx_orders_wheelset ON orders(wheelset_id, loaded_at);
 CREATE INDEX IF NOT EXISTS idx_orders_loco_pos ON orders(locomotive, wheel_pos, loaded_at);
 
+-- 检修记录：按 (轮对, 卸车 UTC 时刻) 补录/更正。
+-- flange_mm 可空（镟修前未测/缺测）；reprofiled 为卸车后是否镟修。
+-- 厚度非空的记录才构成一次“测量”，参与相邻配对。
+CREATE TABLE IF NOT EXISTS maintenance_records (
+    wheelset_id TEXT NOT NULL,
+    unloaded_at TEXT NOT NULL,
+    order_no    TEXT NOT NULL,
+    flange_mm   REAL,
+    reprofiled  INTEGER NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (wheelset_id, unloaded_at)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_maint_ws_unloaded
+    ON maintenance_records(wheelset_id, unloaded_at);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

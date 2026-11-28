@@ -16,10 +16,13 @@ from sqlite3 import Connection
 from . import db, service
 from .models import (
     Health,
+    MaintenanceIn,
+    MaintenanceOut,
     OrderBatchIn,
     ReadingIn,
     ReadingOut,
     ReplaceResult,
+    WearReport,
     WheelsetHistory,
 )
 from .timeutil import TimeError
@@ -39,10 +42,12 @@ async def lifespan(app: FastAPI) -> None:
 
 app = FastAPI(
     title="轮对装车台账与机车累计公里服务",
-    version="1.0.0",
+    version="1.1.0",
     description=(
         "机车累计公里读数按 (机车, UTC 时刻) 补录/更正；装车单整批替换并做"
-        "区间重叠校验；按轮对查询历次装车走行公里与待核区间，单次响应来自同一快照。"
+        "区间重叠校验；检修记录按 (轮对, 卸车 UTC 时刻) 补录/更正轮缘厚度与"
+        "镟修标记；按轮对查询历次装车走行公里与待核区间，以及指定 UTC 月的"
+        "相邻测量配对磨耗速度；单次响应来自同一快照。"
     ),
     lifespan=lifespan,
 )
@@ -133,3 +138,54 @@ def get_wheelset_history(
         )
     with db.read_tx(conn) as c:
         return service.wheelset_history(c, wheelset_id)
+
+
+@app.put(
+    "/maintenance-records",
+    response_model=MaintenanceOut,
+    status_code=200,
+    tags=["maintenance"],
+    summary="按 (轮对, 卸车 UTC 时刻) 补录或更正检修记录",
+)
+def put_maintenance_record(
+    payload: MaintenanceIn, conn: Connection = Depends(get_conn)
+) -> MaintenanceOut:
+    try:
+        with _write_lock, db.write_tx(conn) as w:
+            return service.upsert_maintenance(w, payload)
+    except TimeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get(
+    "/wheelsets/{wheelset_id}/maintenance-records",
+    response_model=list[MaintenanceOut],
+    tags=["maintenance"],
+    summary="查某轮对全部检修记录（按卸车 UTC 时刻排序）",
+)
+def get_maintenance_records(
+    wheelset_id: str, conn: Connection = Depends(get_conn)
+) -> list[MaintenanceOut]:
+    with db.read_tx(conn) as c:
+        return service.list_maintenance(c, wheelset_id)
+
+
+@app.get(
+    "/wheelsets/{wheelset_id}/wear",
+    response_model=WearReport,
+    tags=["maintenance"],
+    summary="按轮对查指定 UTC 月的相邻测量配对轮缘磨耗速度（同一已提交快照）",
+)
+def get_wheelset_wear(
+    wheelset_id: str,
+    month: str = Query(
+        ...,
+        description="UTC 月，格式 YYYY-MM，如 2026-02；配对以后测卸车时刻归月",
+    ),
+    conn: Connection = Depends(get_conn),
+) -> WearReport:
+    try:
+        with db.read_tx(conn) as c:
+            return service.wheelset_wear(c, wheelset_id, month)
+    except TimeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
